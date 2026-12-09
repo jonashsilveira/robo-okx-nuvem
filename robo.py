@@ -53,8 +53,9 @@ okx_corretora.set_sandbox_mode(True)
 def avisar_celular(mensagem, titulo="Robo OKX Render 5x"):
     print(f"[RENDER]: {mensagem}", flush=True)
     try:
+        url_ntfy = "https://ntfy.sh" + CANAL_NTFY
         requests.post(
-            f"https://ntfy.sh{CANAL_NTFY}",
+            url_ntfy,
             data=mensagem.replace('*', '').encode('utf-8'),
             headers={
                 "Title": titulo.encode('utf-8'),
@@ -212,13 +213,13 @@ def processar_estrategia(simbolo, bussola_btc):
         executar_ordem_okx('SHORT', simbolo, c_atual['close'], c_atual['atr'])
 
 def loop_robo():
-    print("ROBO OKX 5X + TOP 35 + BUSSOLA BTC INICIADO NO RENDER.")
+    print("ROBO OKX 5X + TOP 35 + BUSSOLA BTC INICIADO NO RENDER.", flush=True)
     inicializar_historico_fechado()
     avisar_celular("Robo Vencedor (Top 35 + 5x) ATIVO no Render 24/7!", titulo="Render Online")
     while True:
         verificar_trades_fechados()
         bussola_atual = obter_tendencia_btc()
-        print(f"[{time.strftime('%H:%M:%S')}] Varredura Top 35 | BTC: {bussola_atual}")
+        print(f"[{time.strftime('%H:%M:%S')}] Varredura Top 35 | BTC: {bussola_atual}", flush=True)
         for ativo in LISTA_ATIVOS:
             processar_estrategia(ativo, bussola_atual)
             time.sleep(0.1)
