@@ -53,14 +53,11 @@ okx_corretora.set_sandbox_mode(True)
 def avisar_celular(mensagem, titulo="Robo OKX Render 5x"):
     print(f"[RENDER]: {mensagem}", flush=True)
     try:
-       url_ntfy = "https:" + chr(47) + chr(47) + "ntfy.sh" + chr(47) + CANAL_NTFY
+        url_ntfy = "https:" + chr(47) + chr(47) + "ntfy.sh" + chr(47) + CANAL_NTFY
         requests.post(
             url_ntfy,
             data=mensagem.replace('*', '').encode('utf-8'),
-            headers={
-                "Title": titulo.encode('utf-8'),
-                "Priority": "4"
-            },
+            headers={"Title": titulo.encode('utf-8'), "Priority": "4"},
             timeout=10
         )
     except Exception as e:
