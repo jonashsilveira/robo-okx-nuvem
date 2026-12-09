@@ -51,17 +51,19 @@ okx_corretora = ccxt.okx({
 okx_corretora.set_sandbox_mode(True)
 
 def avisar_celular(mensagem, titulo="Robo OKX Render 5x"):
-    print(f"[RENDER]: {mensagem}")
+    print(f"[RENDER]: {mensagem}", flush=True)
     try:
-        payload_ntfy = {
-            "topic": CANAL_NTFY,
-            "title": titulo,
-            "message": mensagem.replace('*', ''),
-            "priority": 4
-        }
-        requests.post("https://ntfy.sh", json=payload_ntfy, timeout=8)
+        requests.post(
+            f"https://ntfy.sh{CANAL_NTFY}",
+            data=mensagem.replace('*', '').encode('utf-8'),
+            headers={
+                "Title": titulo.encode('utf-8'),
+                "Priority": "4"
+            },
+            timeout=10
+        )
     except Exception as e:
-        print(f"Erro ntfy: {e}")
+        print(f"Erro ntfy: {e}", flush=True)
 
 def inicializar_historico_fechado():
     try:
