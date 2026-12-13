@@ -153,7 +153,7 @@ def executar_ordem_okx(direcao, simbolo, preco_atual, atr_valor):
 
         if direcao == 'LONG':
             stop = preco_atual - (atr_valor * 1.6)
-            take = preco_atual + (atr_valor * 2.8)
+            take = preco_atual + (atr_valor * 3.5)
             params_okx = {
                 'tdMode': 'isolated',
                 'attachAlgoOrds': [{
@@ -170,7 +170,7 @@ def executar_ordem_okx(direcao, simbolo, preco_atual, atr_valor):
             
         elif direcao == 'SHORT':
             stop = preco_atual + (atr_valor * 1.6)
-            take = preco_atual - (atr_valor * 2.8)
+            take = preco_atual - (atr_valor * 3.5)
             params_okx = {
                 'tdMode': 'isolated',
                 'attachAlgoOrds': [{
