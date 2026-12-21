@@ -11,7 +11,7 @@ app = Flask(__name__)
 
 @app.route('/')
 def status():
-    return "Robo OKX 5x (Top 35 + Bussola BTC) ATIVO 24/7!"
+    return "Robo OKX 5x (Top 35 + ADX>20 + TP 3.0x) ATIVO 24/7!"
 
 API_KEY_OKX = 'fc2d0f85-b8e4-4c1f-a33b-2bc0283b2655'
 SECRET_KEY_OKX = 'B404E0CA7C6B59A11ABF7A2D17115157'
@@ -35,6 +35,7 @@ ALAVANCAGEM = 5
 MAX_POSICOES_SIMULTANEAS = 3
 COOLDOWN_MOEDA_SEGUNDOS = 14400
 INTERVALO_GLOBAL_ORDENS = 900
+ADX_MINIMO = 20.0                 # Novo filtro: exige força real de tendência
 
 historico_entradas = {}
 ultima_ordem_global = 0
@@ -93,7 +94,7 @@ def verificar_trades_fechados():
 
 def buscar_dados(simbolo, timeframe):
     try:
-        ohlv = provedor_dados.fetch_ohlcv(simbolo.replace('/USDT:USDT', 'USDT'), timeframe=timeframe, limit=65, params={'category': 'linear'})
+        ohlv = provedor_dados.fetch_ohlcv(simbolo.replace('/USDT:USDT', 'USDT'), timeframe=timeframe, limit=75, params={'category': 'linear'})
         if ohlv:
             return pd.DataFrame(ohlv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
         return None
@@ -104,11 +105,24 @@ def calcular_indicadores(df):
     df['sma_9'] = df['close'].rolling(window=9).mean()
     df['sma_21'] = df['close'].rolling(window=21).mean()
     df['ema_50'] = df['close'].ewm(span=50, adjust=False).mean()
+    
     high_low = df['high'] - df['low']
     high_cp = (df['high'] - df['close'].shift()).abs()
     low_cp = (df['low'] - df['close'].shift()).abs()
     tr = pd.concat([high_low, high_cp, low_cp], axis=1).max(axis=1)
     df['atr'] = tr.rolling(window=14).mean()
+    
+    # Cálculo do ADX (14 períodos) para filtrar mercado lateral
+    up_move = df['high'] - df['high'].shift()
+    down_move = df['low'].shift() - df['low']
+    plus_dm = up_move.where((up_move > down_move) & (up_move > 0), 0.0)
+    minus_dm = down_move.where((down_move > up_move) & (down_move > 0), 0.0)
+    
+    atr_smooth = tr.ewm(alpha=1/14, adjust=False).mean()
+    plus_di = 100 * (plus_dm.ewm(alpha=1/14, adjust=False).mean() / atr_smooth)
+    minus_di = 100 * (minus_dm.ewm(alpha=1/14, adjust=False).mean() / atr_smooth)
+    dx = (abs(plus_di - minus_di) / (plus_di + minus_di)) * 100
+    df['adx'] = dx.ewm(alpha=1/14, adjust=False).mean()
     return df
 
 def obter_tendencia_btc():
@@ -153,7 +167,7 @@ def executar_ordem_okx(direcao, simbolo, preco_atual, atr_valor):
 
         if direcao == 'LONG':
             stop = preco_atual - (atr_valor * 1.6)
-            take = preco_atual + (atr_valor * 3.5)
+            take = preco_atual + (atr_valor * 3.0)
             params_okx = {
                 'tdMode': 'isolated',
                 'attachAlgoOrds': [{
@@ -166,11 +180,11 @@ def executar_ordem_okx(direcao, simbolo, preco_atual, atr_valor):
             okx_corretora.create_market_buy_order(simbolo, qtd, params=params_okx)
             ultima_ordem_global = time.time()
             historico_entradas[simbolo] = time.time()
-            avisar_celular(f"COMPRA 5X (RENDER): {simbolo}\n- Entrada: ${preco_atual:.4f}\n- Alvo (TP): ${take:.4f}\n- Stop (SL): ${stop:.4f}", titulo="Nova Ordem Aberta")
+            avisar_celular(f"COMPRA 5X (ADX>20): {simbolo}\n- Entrada: ${preco_atual:.4f}\n- Alvo (TP 3.0x): ${take:.4f}\n- Stop (SL): ${stop:.4f}", titulo="Nova Ordem Aberta")
             
         elif direcao == 'SHORT':
             stop = preco_atual + (atr_valor * 1.6)
-            take = preco_atual - (atr_valor * 3.5)
+            take = preco_atual - (atr_valor * 3.0)
             params_okx = {
                 'tdMode': 'isolated',
                 'attachAlgoOrds': [{
@@ -183,7 +197,7 @@ def executar_ordem_okx(direcao, simbolo, preco_atual, atr_valor):
             okx_corretora.create_market_sell_order(simbolo, qtd, params=params_okx)
             ultima_ordem_global = time.time()
             historico_entradas[simbolo] = time.time()
-            avisar_celular(f"VENDA 5X (RENDER): {simbolo}\n- Entrada: ${preco_atual:.4f}\n- Alvo (TP): ${take:.4f}\n- Stop (SL): ${stop:.4f}", titulo="Nova Ordem Aberta")
+            avisar_celular(f"VENDA 5X (ADX>20): {simbolo}\n- Entrada: ${preco_atual:.4f}\n- Alvo (TP 3.0x): ${take:.4f}\n- Stop (SL): ${stop:.4f}", titulo="Nova Ordem Aberta")
     except Exception as e:
         avisar_celular(f"FALHA NA OKX ({simbolo}): {str(e)}", titulo="Erro na Corretora")
 
@@ -197,6 +211,7 @@ def processar_estrategia(simbolo, bussola_btc):
     c_anterior = df_sinal.iloc[-2]
     c_atual = df_sinal.iloc[-1]
     
+    tem_forca = c_atual['adx'] >= ADX_MINIMO
     dentro_da_zona = (abs(c_atual['close'] - c_atual['sma_21']) / c_atual['sma_21']) <= 0.012
     tendencia_alta = c_atual['close'] > c_atual['ema_50']
     tendencia_baixa = c_atual['close'] < c_atual['ema_50']
@@ -204,19 +219,19 @@ def processar_estrategia(simbolo, bussola_btc):
     cruzou_short = (c_anterior['sma_9'] >= c_anterior['sma_21']) and (c_atual['sma_9'] < c_atual['sma_21'])
     pode_disparar = janela_fechamento_vela_30m()
 
-    if cruzou_long and dentro_da_zona and tendencia_alta and (bussola_btc == 'LONG') and pode_disparar:
+    if tem_forca and cruzou_long and dentro_da_zona and tendencia_alta and (bussola_btc == 'LONG') and pode_disparar:
         executar_ordem_okx('LONG', simbolo, c_atual['close'], c_atual['atr'])
-    elif cruzou_short and dentro_da_zona and tendencia_baixa and (bussola_btc == 'SHORT') and pode_disparar:
+    elif tem_forca and cruzou_short and dentro_da_zona and tendencia_baixa and (bussola_btc == 'SHORT') and pode_disparar:
         executar_ordem_okx('SHORT', simbolo, c_atual['close'], c_atual['atr'])
 
 def loop_robo():
-    print("ROBO OKX 5X + TOP 35 + BUSSOLA BTC INICIADO NO RENDER.", flush=True)
+    print("ROBO OKX 5X + TOP 35 + ADX>20 + TP 3.0X INICIADO NO RENDER.", flush=True)
     inicializar_historico_fechado()
-    avisar_celular("Robo Vencedor (Top 35 + 5x) ATIVO no Render 24/7!", titulo="Render Online")
+    avisar_celular("Filtro ADX>20 e TP 3.0x ATIVADOS no Render 24/7!", titulo="Estrategia Refinada")
     while True:
         verificar_trades_fechados()
         bussola_atual = obter_tendencia_btc()
-        print(f"[{time.strftime('%H:%M:%S')}] Varredura Top 35 | BTC: {bussola_atual}", flush=True)
+        print(f"[{time.strftime('%H:%M:%S')}] Varredura Top 35 (ADX>20) | BTC: {bussola_atual}", flush=True)
         for ativo in LISTA_ATIVOS:
             processar_estrategia(ativo, bussola_atual)
             time.sleep(0.1)
