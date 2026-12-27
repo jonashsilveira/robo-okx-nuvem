@@ -11,7 +11,7 @@ app = Flask(__name__)
 
 @app.route('/')
 def status():
-    return "Robo OKX 5x (Top 35 + ADX>20 + TP 3.0x) ATIVO 24/7!"
+    return "Robo OKX 5x (Top 34 + ADX>=25 + EMA200) ATIVO 24/7!"
 
 API_KEY_OKX = 'fc2d0f85-b8e4-4c1f-a33b-2bc0283b2655'
 SECRET_KEY_OKX = 'B404E0CA7C6B59A11ABF7A2D17115157'
@@ -19,6 +19,7 @@ PASSPHRASE_OKX = 'Helinaemariaedom04@'
 
 CANAL_NTFY = "jonas_okx_sinais_1988"
 
+# Lista refinada com 34 ativos (IMX removida por anomalia de stop)
 LISTA_ATIVOS = [
     'BTC/USDT:USDT', 'ETH/USDT:USDT', 'SOL/USDT:USDT', 'DOGE/USDT:USDT', 'XRP/USDT:USDT',
     'LINK/USDT:USDT', 'BNB/USDT:USDT', 'AVAX/USDT:USDT', 'ATOM/USDT:USDT', 'DOT/USDT:USDT',
@@ -26,7 +27,7 @@ LISTA_ATIVOS = [
     'INJ/USDT:USDT', 'ORDI/USDT:USDT', 'SUSHI/USDT:USDT', 'UNI/USDT:USDT', 'ETHFI/USDT:USDT',
     'ETC/USDT:USDT', 'HBAR/USDT:USDT', 'WIF/USDT:USDT', 'COMP/USDT:USDT', 'STRK/USDT:USDT',
     'ADA/USDT:USDT', 'LDO/USDT:USDT', 'AR/USDT:USDT', 'RENDER/USDT:USDT', 'ARB/USDT:USDT',
-    'SEI/USDT:USDT', 'THETA/USDT:USDT', 'FIL/USDT:USDT', 'IMX/USDT:USDT', 'PENDLE/USDT:USDT'
+    'SEI/USDT:USDT', 'THETA/USDT:USDT', 'FIL/USDT:USDT', 'PENDLE/USDT:USDT'
 ]
 
 TIMEFRAME_SINAL = '30m'
@@ -35,7 +36,7 @@ ALAVANCAGEM = 5
 MAX_POSICOES_SIMULTANEAS = 3
 COOLDOWN_MOEDA_SEGUNDOS = 14400
 INTERVALO_GLOBAL_ORDENS = 900
-ADX_MINIMO = 20.0                 # Novo filtro: exige força real de tendência
+ADX_MINIMO = 25.0                 # Exige tendencia forte confirmada
 
 historico_entradas = {}
 ultima_ordem_global = 0
@@ -94,7 +95,7 @@ def verificar_trades_fechados():
 
 def buscar_dados(simbolo, timeframe):
     try:
-        ohlv = provedor_dados.fetch_ohlcv(simbolo.replace('/USDT:USDT', 'USDT'), timeframe=timeframe, limit=75, params={'category': 'linear'})
+        ohlv = provedor_dados.fetch_ohlcv(simbolo.replace('/USDT:USDT', 'USDT'), timeframe=timeframe, limit=220, params={'category': 'linear'})
         if ohlv:
             return pd.DataFrame(ohlv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
         return None
@@ -105,6 +106,7 @@ def calcular_indicadores(df):
     df['sma_9'] = df['close'].rolling(window=9).mean()
     df['sma_21'] = df['close'].rolling(window=21).mean()
     df['ema_50'] = df['close'].ewm(span=50, adjust=False).mean()
+    df['ema_200'] = df['close'].ewm(span=200, adjust=False).mean()
     
     high_low = df['high'] - df['low']
     high_cp = (df['high'] - df['close'].shift()).abs()
@@ -112,7 +114,6 @@ def calcular_indicadores(df):
     tr = pd.concat([high_low, high_cp, low_cp], axis=1).max(axis=1)
     df['atr'] = tr.rolling(window=14).mean()
     
-    # Cálculo do ADX (14 períodos) para filtrar mercado lateral
     up_move = df['high'] - df['high'].shift()
     down_move = df['low'].shift() - df['low']
     plus_dm = up_move.where((up_move > down_move) & (up_move > 0), 0.0)
@@ -127,13 +128,13 @@ def calcular_indicadores(df):
 
 def obter_tendencia_btc():
     df_btc = buscar_dados('BTC/USDT:USDT', TIMEFRAME_SINAL)
-    if df_btc is None or len(df_btc) < 55:
+    if df_btc is None or len(df_btc) < 205:
         return 'NEUTRO'
     df_btc = calcular_indicadores(df_btc)
     atual = df_btc.iloc[-1]
-    if atual['close'] > atual['ema_50']:
+    if atual['close'] > atual['ema_50'] and atual['close'] > atual['ema_200']:
         return 'LONG'
-    elif atual['close'] < atual['ema_50']:
+    elif atual['close'] < atual['ema_50'] and atual['close'] < atual['ema_200']:
         return 'SHORT'
     return 'NEUTRO'
 
@@ -180,7 +181,7 @@ def executar_ordem_okx(direcao, simbolo, preco_atual, atr_valor):
             okx_corretora.create_market_buy_order(simbolo, qtd, params=params_okx)
             ultima_ordem_global = time.time()
             historico_entradas[simbolo] = time.time()
-            avisar_celular(f"COMPRA 5X (ADX>20): {simbolo}\n- Entrada: ${preco_atual:.4f}\n- Alvo (TP 3.0x): ${take:.4f}\n- Stop (SL): ${stop:.4f}", titulo="Nova Ordem Aberta")
+            avisar_celular(f"COMPRA 5X (ADX>=25 + EMA200): {simbolo}\n- Entrada: ${preco_atual:.4f}\n- Alvo (TP 3.0x): ${take:.4f}\n- Stop (SL): ${stop:.4f}", titulo="Nova Ordem Aberta")
             
         elif direcao == 'SHORT':
             stop = preco_atual + (atr_valor * 1.6)
@@ -197,7 +198,7 @@ def executar_ordem_okx(direcao, simbolo, preco_atual, atr_valor):
             okx_corretora.create_market_sell_order(simbolo, qtd, params=params_okx)
             ultima_ordem_global = time.time()
             historico_entradas[simbolo] = time.time()
-            avisar_celular(f"VENDA 5X (ADX>20): {simbolo}\n- Entrada: ${preco_atual:.4f}\n- Alvo (TP 3.0x): ${take:.4f}\n- Stop (SL): ${stop:.4f}", titulo="Nova Ordem Aberta")
+            avisar_celular(f"VENDA 5X (ADX>=25 + EMA200): {simbolo}\n- Entrada: ${preco_atual:.4f}\n- Alvo (TP 3.0x): ${take:.4f}\n- Stop (SL): ${stop:.4f}", titulo="Nova Ordem Aberta")
     except Exception as e:
         avisar_celular(f"FALHA NA OKX ({simbolo}): {str(e)}", titulo="Erro na Corretora")
 
@@ -205,7 +206,7 @@ def processar_estrategia(simbolo, bussola_btc):
     if (time.time() - historico_entradas.get(simbolo, 0)) < COOLDOWN_MOEDA_SEGUNDOS:
         return
     df_sinal = buscar_dados(simbolo, TIMEFRAME_SINAL)
-    if df_sinal is None or len(df_sinal) < 55:
+    if df_sinal is None or len(df_sinal) < 205:
         return
     df_sinal = calcular_indicadores(df_sinal)
     c_anterior = df_sinal.iloc[-2]
@@ -213,8 +214,8 @@ def processar_estrategia(simbolo, bussola_btc):
     
     tem_forca = c_atual['adx'] >= ADX_MINIMO
     dentro_da_zona = (abs(c_atual['close'] - c_atual['sma_21']) / c_atual['sma_21']) <= 0.012
-    tendencia_alta = c_atual['close'] > c_atual['ema_50']
-    tendencia_baixa = c_atual['close'] < c_atual['ema_50']
+    tendencia_alta = (c_atual['close'] > c_atual['ema_50']) and (c_atual['close'] > c_atual['ema_200'])
+    tendencia_baixa = (c_atual['close'] < c_atual['ema_50']) and (c_atual['close'] < c_atual['ema_200'])
     cruzou_long = (c_anterior['sma_9'] <= c_anterior['sma_21']) and (c_atual['sma_9'] > c_atual['sma_21'])
     cruzou_short = (c_anterior['sma_9'] >= c_anterior['sma_21']) and (c_atual['sma_9'] < c_atual['sma_21'])
     pode_disparar = janela_fechamento_vela_30m()
@@ -225,19 +226,5 @@ def processar_estrategia(simbolo, bussola_btc):
         executar_ordem_okx('SHORT', simbolo, c_atual['close'], c_atual['atr'])
 
 def loop_robo():
-    print("ROBO OKX 5X + TOP 35 + ADX>20 + TP 3.0X INICIADO NO RENDER.", flush=True)
+    print("ROBO OKX 5X + TOP 34 + ADX>=25 + EMA200 INICIADO NO RENDER.", flush=True)
     inicializar_historico_fechado()
-    avisar_celular("Filtro ADX>20 e TP 3.0x ATIVADOS no Render 24/7!", titulo="Estrategia Refinada")
-    while True:
-        verificar_trades_fechados()
-        bussola_atual = obter_tendencia_btc()
-        print(f"[{time.strftime('%H:%M:%S')}] Varredura Top 35 (ADX>20) | BTC: {bussola_atual}", flush=True)
-        for ativo in LISTA_ATIVOS:
-            processar_estrategia(ativo, bussola_atual)
-            time.sleep(0.1)
-        time.sleep(5)
-
-if __name__ == "__main__":
-    threading.Thread(target=loop_robo, daemon=True).start()
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
